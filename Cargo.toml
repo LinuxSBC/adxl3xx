@@ -12,9 +12,15 @@ keywords    = ["adxl375", "adxl343", "adxl345", "adxl3", "accelerometer"]
 license    = "MIT"
 repository = "https://github.com/LinuxSBC/adxl3xx"
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+defmt = ["dep:defmt"]
 
 [dependencies]
 embedded-hal = "1.0.0"
+defmt = { version = "1", optional = true }
 
 [lints.rust]
 dead_code        = "allow"

@@ -4,6 +4,7 @@ This is forked from [lhndo's ADXL345 library](https://github.com/lhndo/lh-adxl34
 
 Based on **embedded-hal**  
 Supports I2C / SPI communications though a generic RegisterBus Trait.  
+Optional `defmt` feature derives `defmt::Format` for all public types, including errors.  
 
 <br>
 

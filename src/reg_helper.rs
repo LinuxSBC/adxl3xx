@@ -81,6 +81,7 @@ use core::result::Result;
 const MAX_BYTES: u8 = 4;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(C)]
 pub enum End {
     Little,
@@ -88,6 +89,7 @@ pub enum End {
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(C)]
 pub enum Mode {
     R,
@@ -101,6 +103,7 @@ pub enum Mode {
 
 /// Field definition for a partitioned register
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Field<ENUM> {
     pub id:     ENUM,
     pub width:  u8, // ie. 0b_0011_0000 has a width of 2
@@ -112,6 +115,7 @@ pub struct Field<ENUM> {
 // —————————————————————————————————————————————————————————————————————————————————————————————————
 
 #[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Register<ENUM: 'static + PartialEq> {
     pub addr:   u8,
     pub access: Mode,
@@ -400,6 +404,7 @@ pub const fn validated<ENUM: 'static + PartialEq>(reg: Register<ENUM>) -> Regist
 // —————————————————————————————————————————————————————————————————————————————————————————————————
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ErrorReg<BUS_ER: Debug> {
     ValueTooLarge,
     BufferOverrun,

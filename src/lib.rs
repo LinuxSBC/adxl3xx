@@ -265,6 +265,7 @@ impl GRange for G200Adxl375 {
 
 /// Wakeup Bits
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
 pub enum Wakeup {
     Hz8 = 0b_00,
@@ -275,6 +276,7 @@ pub enum Wakeup {
 
 /// Fifo Mode
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
 pub enum FifoMode {
     Bypass  = 0b_00,
@@ -285,6 +287,7 @@ pub enum FifoMode {
 
 /// Data Rate
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
 pub enum Rate {
     R3200 = 0b_1111,
@@ -307,6 +310,7 @@ pub enum Rate {
 
 /// Interrupt Source
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct IntSource {
     pub data_ready: bool,
     pub single_tap: bool,
@@ -1055,6 +1059,7 @@ impl<Model: AdxlConfig<Range, Res>, Bus: RegisterBus, Range: GRange, Res: Resolu
 // —————————————————————————————————————————————————————————————————————————————————————————————————
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Error<E: Debug> {
     Init,
     Config,
