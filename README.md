@@ -114,11 +114,13 @@ let spi = spi.init(
     embedded_hal::spi::MODE_3,
 );
 
+// SPI Device: owns the bus and CS pin, and asserts/flushes/deasserts CS around each transaction.
+// From the `embedded-hal-bus` crate. To share the bus with other devices, use
+// `RefCellDevice` / `CriticalSectionDevice` (or embassy's `SpiDevice` for async) instead.
+let spi_dev = embedded_hal_bus::spi::ExclusiveDevice::new_no_delay(spi, spi_cs).unwrap();
+
 // SPI Adxl Bus
-let adxlbus = adxl::AdxlBusSpi {
-    spi:    spi,
-    spi_cs: spi_cs,
-};
+let adxlbus = adxl::AdxlBusSpi { spi: spi_dev };
 
 // Adxl Device
 let mut adxl = match adxl::Adxl375::new(adxlbus) {

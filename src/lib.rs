@@ -7,8 +7,8 @@
 
 //! ## Example I2C:
 //!
-//! ```rust
-//! 
+//! ```rust,ignore
+//!
 //! use adxl3xx as adxl;
 //! ...
 //!
@@ -76,8 +76,8 @@
 
 //! Example SPI Setup:
 //!
-//! ``` rust
-//! 
+//! ```rust,ignore
+//!
 //! use adxl3xx as adxl;
 //! ...
 //!
@@ -105,11 +105,13 @@
 //!     embedded_hal::spi::MODE_3,
 //! );
 //!
+//! // SPI Device: owns the bus and CS pin, and asserts/flushes/deasserts CS around each transaction.
+//! // From the `embedded-hal-bus` crate. To share the bus with other devices, use
+//! // `RefCellDevice` / `CriticalSectionDevice` (or embassy's `SpiDevice` for async) instead.
+//! let spi_dev = embedded_hal_bus::spi::ExclusiveDevice::new_no_delay(spi, spi_cs).unwrap();
+//!
 //! // SPI Adxl Bus
-//! let adxlbus = adxl::AdxlBusSpi {
-//!     spi:    spi,
-//!     spi_cs: spi_cs,
-//! };
+//! let adxlbus = adxl::AdxlBusSpi { spi: spi_dev };
 //!
 //! // Adxl Device
 //! let mut adxl: adxl::Adxl345<_, adxl::G16Adxl345, adxl::FullRes> = match adxl::Adxl345::new(adxlbus) {
@@ -140,6 +142,7 @@ pub mod blocking {
     use bisync2::synchronous::*;
     #[allow(unused)]
     use embedded_hal::{i2c, spi};
+    use embedded_hal::delay::DelayNs;
     mod driver;
     pub use driver::*;
 }
@@ -149,6 +152,7 @@ pub mod blocking {
 pub mod asynch {
     use bisync2::asynchronous::*;
     use embedded_hal_async::{i2c, spi};
+    use embedded_hal_async::delay::DelayNs;
     // we're compiling `driver` twice intentionally, once for sync and once for async
     #[allow(clippy::duplicate_mod)]
     mod driver;
@@ -350,9 +354,8 @@ pub struct AdxlBusI2c<I2C> {
     pub addr: u8,
 }
 
-pub struct AdxlBusSpi<SPI, CS> {
-    pub spi:    SPI,
-    pub spi_cs: CS,
+pub struct AdxlBusSpi<SPI> {
+    pub spi: SPI,
 }
 
 pub type Adxl312<B, R = G12Adxl312, Res = FullRes> = Adxl3xx<IC312, B, R, Res>;
@@ -378,14 +381,13 @@ pub trait AdxlModel {
     const ID: u8;
     const G_MAX: f32;
     const BITS_PER_AXIS_MAX: u8;
-    const CALIBRATION_SCALE: u8;
 }
 
-impl AdxlModel for IC312 { const ID: u8 = 0xE5; const G_MAX: f32 = 12.0; const BITS_PER_AXIS_MAX: u8 = 13; const CALIBRATION_SCALE: u8 = 4; }
-impl AdxlModel for IC313 { const ID: u8 = 0xCB; const G_MAX: f32 = 4.0; const BITS_PER_AXIS_MAX: u8 = 13; const CALIBRATION_SCALE: u8 = 4; }
-impl AdxlModel for IC345 { const ID: u8 = 0xE5; const G_MAX: f32 = 16.0; const BITS_PER_AXIS_MAX: u8 = 13; const CALIBRATION_SCALE: u8 = 4; }
-impl AdxlModel for IC346 { const ID: u8 = 0xE6; const G_MAX: f32 = 16.0; const BITS_PER_AXIS_MAX: u8 = 13; const CALIBRATION_SCALE: u8 = 4; }
-impl AdxlModel for IC375 { const ID: u8 = 0xE5; const G_MAX: f32 = 200.0; const BITS_PER_AXIS_MAX: u8 = 13; const CALIBRATION_SCALE: u8 = 32; }
+impl AdxlModel for IC312 { const ID: u8 = 0xE5; const G_MAX: f32 = 12.0; const BITS_PER_AXIS_MAX: u8 = 13; }
+impl AdxlModel for IC313 { const ID: u8 = 0xCB; const G_MAX: f32 = 4.0; const BITS_PER_AXIS_MAX: u8 = 13; }
+impl AdxlModel for IC345 { const ID: u8 = 0xE5; const G_MAX: f32 = 16.0; const BITS_PER_AXIS_MAX: u8 = 13; }
+impl AdxlModel for IC346 { const ID: u8 = 0xE6; const G_MAX: f32 = 16.0; const BITS_PER_AXIS_MAX: u8 = 13; }
+impl AdxlModel for IC375 { const ID: u8 = 0xE5; const G_MAX: f32 = 200.0; const BITS_PER_AXIS_MAX: u8 = 13; }
 
 /// If a type implements this, that specific combination is legal.
 pub trait AdxlConfig<R: GRange, Res: Resolution>: AdxlModel {}
@@ -425,6 +427,8 @@ pub enum Error<E: Debug> {
     Init,
     Config,
     BufferLen,
+    /// The device did not reach the expected state in time (e.g. the FIFO never filled).
+    Timeout,
     Inner(E),
 }
 
@@ -434,6 +438,7 @@ impl<E: Debug + Display> Display for Error<E> {
             Error::Init => write!(f, "device id mismatch"),
             Error::Config => write!(f, "configuration error"),
             Error::BufferLen => write!(f, "buffer len error"),
+            Error::Timeout => write!(f, "timed out waiting for device"),
             Error::Inner(e) => Display::fmt(e, f),
         }
     }

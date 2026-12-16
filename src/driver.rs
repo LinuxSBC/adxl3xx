@@ -1,11 +1,10 @@
+use super::bisync;
+use crate::reg_helper::{End, Mode, Register, create_mask};
+use crate::{AdxlBusI2c, AdxlBusSpi, AdxlConfig, Error, ErrorReg, FifoMode, FullRes, G16Adxl345, GRange, IntSource, MAX_BUF_LEN, Rate, Resolution, Wakeup, reg};
 use core::fmt::Debug;
 use core::marker::PhantomData;
-use embedded_hal::digital::StatefulOutputPin;
-use crate::{reg, AdxlConfig, ErrorReg, GRange, Resolution, Error, FifoMode, Rate, IntSource, Wakeup, FullRes, G16Adxl345, AdxlBusI2c, MAX_BUF_LEN, AdxlBusSpi};
-use crate::reg_helper::{create_mask, End, Register, Mode};
-use super::bisync;
-
 use super::{i2c, spi};
+use super::DelayNs;
 
 pub type AdxlResult<T, B> = Result<T, Error<ErrorReg<<B as RegisterBus>::Error>>>;
 
@@ -24,6 +23,7 @@ pub trait RegisterBus {
 }
 
 #[bisync]
+#[allow(async_fn_in_trait)]
 pub trait RegisterIo<ENUM: PartialEq> {
     /// Read the registry, trim and format the data, then store it as u32.
     /// Endian conversion done based on the order specified in self.order
@@ -579,17 +579,19 @@ impl<Model: AdxlConfig<Range, Res>, Bus: RegisterBus, Range: GRange, Res: Resolu
     /// Calibrates the built-in axis offsets.
     /// Returns the calibration values for reference.
     /// Runs `init_defaults` after completion.
+    /// Takes a DelayNs implementation, such as `embassy_time::delay::Delay`, as a parameter, for
+    /// a call that takes about 80ms.
     ///
     /// Procedure: Place the ADXL level with the Z axis oriented downwards and run this function to calibrate.
-    pub async fn calibrate_axis_offsets(&mut self) -> AdxlResult<(i8, i8, i8), Bus> {
+    pub async fn calibrate_axis_offsets<D: DelayNs>(&mut self, delay: &mut D) -> AdxlResult<(i8, i8, i8), Bus> {
         // Init
         self.set_measure(false).await?;
         self.clear_axis_offsets().await?;
         self.set_fifo_ctl(FifoMode::Stream, false, 24).await?;
         self.set_rate(Rate::R400).await?;
+        self.set_left_justify(false).await?;
         reg::DATA_FORMAT.write_multiple_fields(&mut self.bus, &[
             (reg::FL_DF::FULL_RES, FullRes::RESOLUTION_BIT as u32), // full resolution
-            (reg::FL_DF::JUSTIFY, true as u32), // right justified
             (reg::FL_DF::RANGE, G16Adxl345::RANGE_BITS as u32), // full range (maps to 0b11, which works on everything)
         ]).await?;
 
@@ -600,26 +602,15 @@ impl<Model: AdxlConfig<Range, Res>, Bus: RegisterBus, Range: GRange, Res: Resolu
         let mut buf = [(0_i16, 0_i16, 0_i16); 32];
 
         // Waiting for buffer to fill to read the contents
-        loop {
-            match self.read_fifo_status_entries().await {
-                Ok(s) if s >= 31 => {
-                    // Reading values
-                    for el in buf.iter_mut() {
-                        *el = self.read_axis_lsb_units().await?;
-                    }
-                    break;
-                }
-                Err(e) => {
-                    return Err(e);
-                }
-                _ => {
-                    continue;
-                }
-            }
+        self.wait_for_fifo_entries(delay, 32).await?;
+
+        // Reading values
+        for el in buf.iter_mut() {
+            *el = self.read_axis_lsb_units().await?;
         }
 
-        let lsb_per_g = Self::calculate_lsb_per_g(Model::BITS_PER_AXIS_MAX, Model::G_MAX);
-        let scale = Model::CALIBRATION_SCALE as i32;
+        let lsb_per_g: f32 = Self::calculate_lsb_per_g(Model::BITS_PER_AXIS_MAX, Model::G_MAX);
+        let scale = 4;
 
         // Finding means
         let sum_x: i32 = buf.iter().map(|&(x, ..)| x as i32).sum();
@@ -633,9 +624,7 @@ impl<Model: AdxlConfig<Range, Res>, Bus: RegisterBus, Range: GRange, Res: Resolu
 
         let x_off = -(m_x / scale) as i8;
         let y_off = -(m_y / scale) as i8;
-        let z_off = -(((m_z as f32) / (scale as f32)) - (lsb_per_g / 4.0)) as i8; // remove 1g
-        // lsb_per_g always needs to be divided by 4 in calibration, even for the ADXL375 which uses scale=32.
-        // I don't know why, but this works.
+        let z_off = -((m_z as f32 - lsb_per_g) / (scale as f32)) as i8; // remove 1g
 
         // Writing offsets
         self.set_axis_offsets(x_off, y_off, z_off).await?;
@@ -644,6 +633,23 @@ impl<Model: AdxlConfig<Range, Res>, Bus: RegisterBus, Range: GRange, Res: Resolu
         self.init_defaults().await?;
 
         Ok((x_off, y_off, z_off))
+    }
+
+    /// Waits until the FIFO holds at least `min_entries` samples, at the 400 Hz rate used by calibration.
+    /// Returns `Error::Timeout` if it hasn't filled within twice the expected time.
+    async fn wait_for_fifo_entries<D: DelayNs>(&mut self, delay: &mut D, min_entries: u8) -> AdxlResult<(), Bus> {
+        const SAMPLE_PERIOD_US: u32 = 2_500; // 1 / 400 Hz
+        let expected_us = min_entries as u32 * SAMPLE_PERIOD_US;
+
+        // Sleep through the expected fill time, then poll once per sample for up to that long again.
+        delay.delay_us(expected_us).await;
+        for _ in 0..=min_entries {
+            if self.read_fifo_status_entries().await? >= min_entries {
+                return Ok(());
+            }
+            delay.delay_us(SAMPLE_PERIOD_US).await;
+        }
+        Err(Error::Timeout)
     }
 
     #[inline]
@@ -922,53 +928,29 @@ impl<I2C: i2c::I2c> RegisterBus for AdxlBusI2c<I2C> {
 
 /// SPI RegisterBus implementation
 #[bisync]
-impl<SPI: spi::SpiBus, CS: StatefulOutputPin> RegisterBus for AdxlBusSpi<SPI, CS> {
+impl<SPI: spi::SpiDevice> RegisterBus for AdxlBusSpi<SPI> {
     type Error = SPI::Error;
 
     async fn read_register(&mut self, reg_addr: u8, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        assert!(buffer.len() <= MAX_BUF_LEN, "buffer too large");
-
         let addr_byte = if buffer.len() > 1 {
             reg_addr | 0xC0 // multi-byte read
-        }
-        else {
+        } else {
             reg_addr | 0x80 // single-byte read
         };
-
-        // Temp buffer to store read data
-        let mut temp_buf = [0u8; MAX_BUF_LEN + 1];
-
-        self.spi_cs.set_low().expect("SPI CS pin");
-        let result = self
-            .spi
-            .transfer(&mut temp_buf[..buffer.len() + 1], &[addr_byte]).await;
-        self.spi_cs.set_high().expect("SPI CS pin");
-
-        // Copy received data into the user buffer (skip the first byte)
-        buffer.copy_from_slice(&temp_buf[1..buffer.len() + 1]);
-
-        result
+        self.spi
+            .transaction(&mut [spi::Operation::Write(&[addr_byte]), spi::Operation::Read(buffer)])
+            .await
     }
 
     async fn write_register(&mut self, reg_addr: u8, data: &[u8]) -> Result<(), Self::Error> {
-        assert!(data.len() <= MAX_BUF_LEN, "buffer too large");
-
         let addr_byte = if data.len() > 1 {
             reg_addr | 0x40 // multi-byte write
-        }
-        else {
+        } else {
             reg_addr // single-byte write
         };
 
-        // Prepare buffer: first byte = address, rest = data
-        let mut buf = [0u8; MAX_BUF_LEN + 1];
-        buf[0] = addr_byte;
-        buf[1..data.len() + 1].copy_from_slice(data);
-
-        self.spi_cs.set_low().expect("SPI CS pin");
-        let result = self.spi.write(&buf[..data.len() + 1]).await;
-        self.spi_cs.set_high().expect("SPI CS pin");
-
-        result
+        self.spi
+            .transaction(&mut [spi::Operation::Write(&[addr_byte]), spi::Operation::Write(data)])
+            .await
     }
 }

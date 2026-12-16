@@ -7,7 +7,7 @@
 //!
 //! Example:
 //!
-//! ```
+//! ```rust,ignore
 //! use super::reg_helper::*;
 //!
 //! ...
