@@ -1,130 +1,4 @@
-//! ADXL375 Accelerometer Driver
-//!
-//! Using embedded-hal
-//! Supports I2C / SPI communications though a RegisterBus Trait
-//!
-//! Reference: <https://www.analog.com/media/en/technical-documentation/data-sheets/adxl375.pdf>
-
-//! ## Example I2C:
-//!
-//! ```rust,ignore
-//!
-//! use adxl3xx as adxl;
-//! ...
-//!
-//! // RP2040 Hal Boilerplate
-//! ...
-//!
-//! // Setting I2C Pins
-//! let sda_pin: gpio::Pin<_, gpio::FunctionI2c, _> = pins.gpio4.reconfigure();
-//! let scl_pin: gpio::Pin<_, gpio::FunctionI2c, _> = pins.gpio5.reconfigure();
-//!
-//! // HAL I2C0 Init
-//! let i2c = hal::I2C::i2c0(
-//!     pac.I2C0,
-//!     sda_pin,
-//!     scl_pin,
-//!     400.kHz(),
-//!     &mut pac.RESETS,
-//!     &clocks.system_clock,
-//! );
-//!
-//! // Adxl Bus
-//! let adxlbus = adxl::AdxlBusI2c {
-//!     i2c:  i2c,
-//!     addr: adxl::reg::ADXL_ADDR,
-//! };
-//!
-//! // Adxl Device
-//! let mut adxl: adxl::Adxl345<_, adxl::G16Adxl345, adxl::FullRes> = match adxl::Adxl345::new(adxlbus) {
-//!     Ok(device) => device,
-//!     Err(e) => {
-//!         println!("Device init error: {:?}", e);
-//!         return;
-//!     }
-//! };
-//!
-//! // Adxl Init
-//! if let Err(e) = adxl.init_defaults() {
-//!     println!("Init Err: {:?}", e);
-//!     return;
-//! }
-//!
-//! // Adxl Calibrate
-//! println!("\n Running Calibration ...");
-//! match adxl.calibrate_axis_offsets() {
-//!     Ok((x,y,z)) => {
-//!         println!("Calibration values | X: {x} | Y: {y} | Z: {z} |\n");
-//!     }
-//!     Err(e) => {
-//!         println!("Err: {:?}", e);
-//!     }
-//! }
-//!
-//! // Read Axis in G
-//! match adxl.read_axis() {
-//!     Ok((x, y, z)) => println!("Axis | X: {x:6.3} | Y: {y:6.3} | Z: {z:6.3} |"),
-//!     Err(e) => println!("Err: {:?}", e),
-//! }
-//!
-//! // Read Axis in raw LSB units
-//! match adxl.read_axis_lsb_units() {
-//!     Ok((x, y, z)) => println!("Axis | X: {x:6} | Y: {y:6} | Z: {z:6} |"),
-//!     Err(e) => println!("Err: {:?}", e),
-//! }
-//! ```
-
-//! Example SPI Setup:
-//!
-//! ```rust,ignore
-//!
-//! use adxl3xx as adxl;
-//! ...
-//!
-//! // RP2040 Hal Boilerplate
-//! ...
-//!
-//! // ADXL Four wire SPI wiring:
-//! // SCL >> CLK
-//! // SDA >> MOSI
-//! // SDO >> MISO
-//! // CS  >> GPIO | Note: For power-up in SPI Mode, the ADXL CS Pin needs to be pulled to GND with a resistor.
-//!
-//! // SPI Pins
-//! let spi_mosi = pins.gpio19.into_function::<hal::gpio::FunctionSpi>();
-//! let spi_miso = pins.gpio16.into_function::<hal::gpio::FunctionSpi>();
-//! let spi_sclk = pins.gpio18.into_function::<hal::gpio::FunctionSpi>();
-//! let spi_cs   = pins.gpio17.into_push_pull_output_in_state(gpio::PinState::High);
-//!
-//! // HAL SPI Bus Init
-//! let spi = hal::spi::Spi::<_, _, _, 8>::new(pac.SPI0, (spi_mosi, spi_miso, spi_sclk));
-//! let spi = spi.init(
-//!     &mut pac.RESETS,
-//!     clocks.peripheral_clock.freq(),
-//!     2.MHz(),
-//!     embedded_hal::spi::MODE_3,
-//! );
-//!
-//! // SPI Device: owns the bus and CS pin, and asserts/flushes/deasserts CS around each transaction.
-//! // From the `embedded-hal-bus` crate. To share the bus with other devices, use
-//! // `RefCellDevice` / `CriticalSectionDevice` (or embassy's `SpiDevice` for async) instead.
-//! let spi_dev = embedded_hal_bus::spi::ExclusiveDevice::new_no_delay(spi, spi_cs).unwrap();
-//!
-//! // SPI Adxl Bus
-//! let adxlbus = adxl::AdxlBusSpi { spi: spi_dev };
-//!
-//! // Adxl Device
-//! let mut adxl: adxl::Adxl345<_, adxl::G16Adxl345, adxl::FullRes> = match adxl::Adxl345::new(adxlbus) {
-//!     Ok(device) => device,
-//!     Err(e) => {
-//!         println!("Device init error: {:?}", e);
-//!         return;
-//!     }
-//! };
-//!
-//! ...
-//! ```
-
+#![doc = include_str!("../README.md")]
 #![no_std]
 #![allow(clippy::too_many_arguments)]
 
@@ -136,9 +10,11 @@ use core::result::Result;
 
 pub use reg_helper::ErrorReg;
 
+/// Blocking driver, built on `embedded-hal`. Everything here is also re-exported at the crate root.
 #[path = "."]
 pub mod blocking {
-    #[allow(unused)] // unused when `async` feature is enabled
+    // `#[allow(unused)]` stops RustRover's Optimize Imports from removing these: it doesn't see their use inside `driver`
+    #[allow(unused)]
     use bisync2::synchronous::*;
     #[allow(unused)]
     use embedded_hal::{i2c, spi};
@@ -147,6 +23,25 @@ pub mod blocking {
     pub use driver::*;
 }
 
+/// Async driver, built on `embedded-hal-async`. Requires the `async` feature.
+///
+/// The API is the same as the blocking driver at the crate root: import from here and `.await` each call.
+///
+/// ```rust
+/// use adxl3xx::asynch::{Adxl375, AdxlBusI2c, AdxlResult};
+/// use adxl3xx::reg::ADXL_ADDR;
+/// use embedded_hal_async::{delay::DelayNs, i2c::I2c};
+///
+/// async fn run<I: I2c, D: DelayNs>(i2c: I, delay: &mut D) -> AdxlResult<(), AdxlBusI2c<I>> {
+///     let mut adxl = Adxl375::new(AdxlBusI2c { i2c, addr: ADXL_ADDR }).await?;
+///     adxl.init_defaults().await?;
+///     adxl.calibrate_axis_offsets(delay).await?;
+///
+///     let (x, y, z) = adxl.read_axis().await?;
+///
+///     Ok(())
+/// }
+/// ```
 #[cfg(feature = "async")]
 #[path = "."]
 pub mod asynch {

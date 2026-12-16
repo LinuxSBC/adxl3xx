@@ -1,10 +1,12 @@
 use super::bisync;
 use crate::reg_helper::{End, Mode, Register, create_mask};
-use crate::{AdxlBusI2c, AdxlBusSpi, AdxlConfig, Error, ErrorReg, FifoMode, FullRes, G16Adxl345, GRange, IntSource, MAX_BUF_LEN, Rate, Resolution, Wakeup, reg};
+use crate::{AdxlConfig, Error, ErrorReg, FifoMode, FullRes, G4Adxl313, G12Adxl312, G16Adxl345, G200Adxl375, GRange, IntSource, MAX_BUF_LEN, Rate, Resolution, Wakeup, reg, IC314, IC375, IC346, IC345, IC344, IC343, IC313, IC312};
 use core::fmt::Debug;
 use core::marker::PhantomData;
 use super::{i2c, spi};
 use super::DelayNs;
+
+pub use crate::{AdxlBusI2c, AdxlBusSpi};
 
 pub type AdxlResult<T, B> = Result<T, Error<ErrorReg<<B as RegisterBus>::Error>>>;
 
@@ -239,6 +241,15 @@ impl<ENUM: PartialEq> RegisterIo<ENUM> for Register<ENUM> {
         Ok(())
     }
 }
+
+pub type Adxl312<B, R = G12Adxl312, Res = FullRes> = Adxl3xx<IC312, B, R, Res>;
+pub type Adxl313<B, R = G4Adxl313, Res = FullRes> = Adxl3xx<IC313, B, R, Res>;
+pub type Adxl343<B, R = G16Adxl345, Res = FullRes> = Adxl3xx<IC343, B, R, Res>;
+pub type Adxl344<B, R = G16Adxl345, Res = FullRes> = Adxl3xx<IC344, B, R, Res>;
+pub type Adxl345<B, R = G16Adxl345, Res = FullRes> = Adxl3xx<IC345, B, R, Res>;
+pub type Adxl346<B, R = G16Adxl345, Res = FullRes> = Adxl3xx<IC346, B, R, Res>;
+pub type Adxl375<B> = Adxl3xx<IC375, B, G200Adxl375, FullRes>;
+pub type Adxl314<B> = Adxl3xx<IC314, B, G12Adxl312, FullRes>;
 
 pub struct Adxl3xx<Model: AdxlConfig<R, Res>, B: RegisterBus, R: GRange, Res: Resolution = FullRes> {
     bus: B,
